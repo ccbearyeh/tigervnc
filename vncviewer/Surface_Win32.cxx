@@ -215,3 +215,35 @@ void Surface::update(const Fl_RGB_Image* image)
   }
 }
 
+
+// Local change: scaled copy for client-side scaling
+void Surface::drawScaled(Surface* dst, int src_x, int src_y,
+                         int src_w, int src_h, int dst_x, int dst_y,
+                         int dst_w, int dst_h)
+{
+  HDC dstdc, srcdc;
+
+  dstdc = CreateCompatibleDC(nullptr);
+  if (!dstdc)
+    throw core::win32_error("CreateCompatibleDC", GetLastError());
+  srcdc = CreateCompatibleDC(nullptr);
+  if (!srcdc)
+    throw core::win32_error("CreateCompatibleDC", GetLastError());
+
+  if (!SelectObject(dstdc, dst->bitmap))
+    throw core::win32_error("SelectObject", GetLastError());
+  if (!SelectObject(srcdc, bitmap))
+    throw core::win32_error("SelectObject", GetLastError());
+
+  SetStretchBltMode(dstdc, HALFTONE);
+  SetBrushOrgEx(dstdc, 0, 0, nullptr);
+
+  if (!StretchBlt(dstdc, dst_x, dst_y, dst_w, dst_h,
+                  srcdc, src_x, src_y, src_w, src_h, SRCCOPY)) {
+    if (GetLastError() != ERROR_INVALID_HANDLE)
+      throw core::win32_error("StretchBlt", GetLastError());
+  }
+
+  DeleteDC(srcdc);
+  DeleteDC(dstdc);
+}

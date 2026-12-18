@@ -184,6 +184,13 @@ core::BoolParameter
                "with all servers)",
                true);
 
+// Local change: client-side scaling (Windows only)
+core::BoolParameter
+  scaleToFit("ScaleToFit",
+             "Scale the remote desktop down to fit the window "
+             "(Windows viewer only)",
+             true);
+
 core::BoolParameter
   viewOnly("ViewOnly",
            "Don't send any mouse or keyboard events to the server",
@@ -269,6 +276,7 @@ static core::VoidParameter* parameterArray[] = {
   &qualityLevel,
   /* Display */
   &fullScreen,
+  &scaleToFit,
   &fullScreenMode,
   &fullScreenSelectedMonitors,
   /* Input */

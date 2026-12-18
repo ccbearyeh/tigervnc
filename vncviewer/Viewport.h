@@ -57,6 +57,13 @@ public:
 
   void draw(Surface* dst);
 
+  // Local change: client-side scaling
+  void setScale(double s);
+  double scale() const { return scaleFactor; }
+  int fbWidth() const;
+  int fbHeight() const;
+  void resizeFramebuffer(int w, int h);
+
   // Clipboard events
   void handleClipboardRequest();
   void handleClipboardAnnounce(bool available);
@@ -76,6 +83,10 @@ protected:
 
 private:
   bool hasFocus();
+
+  core::Point toFramebuffer(int wx, int wy) const;
+  bool fbRect(int X, int Y, int W, int H, int& sx, int& sy, int& sw,
+              int& sh, int& dx, int& dy, int& dw, int& dh) const;
 
   // Show the currently set (or system) cursor
   void showCursor();
@@ -109,6 +120,7 @@ private:
   CConn* cc;
 
   PlatformPixelBuffer* frameBuffer;
+  double scaleFactor;
 
   core::Point lastPointerPos;
   uint16_t lastButtonMask;

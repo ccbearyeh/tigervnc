@@ -24,6 +24,7 @@
 #include <algorithm>
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -363,7 +364,7 @@ void DesktopWindow::resizeFramebuffer(int new_w, int new_h)
 {
   bool maximized;
 
-  if ((new_w == viewport->w()) && (new_h == viewport->h()))
+  if ((new_w == viewport->fbWidth()) && (new_h == viewport->fbHeight()))
     return;
 
   maximized = false;
@@ -404,12 +405,12 @@ void DesktopWindow::resizeFramebuffer(int new_w, int new_h)
   // If we're letting the viewport match the window perfectly, then
   // keep things that way for the new size, otherwise just keep things
   // like they are.
-  if (!fullscreen_active() && !maximized) {
+  if (!fullscreen_active() && !maximized && !scaleToFit) {
     if ((w() == viewport->w()) && (h() == viewport->h()))
       size(new_w, new_h);
   }
 
-  viewport->size(new_w, new_h);
+  viewport->resizeFramebuffer(new_w, new_h);
 
   repositionWidgets();
 }
@@ -441,8 +442,8 @@ void DesktopWindow::setCursorPos(const core::Point& pos)
     return;
   }
 #if defined(WIN32)
-  SetCursorPos(pos.x + x_root() + viewport->x(),
-               pos.y + y_root() + viewport->y());
+  SetCursorPos((int)lround(pos.x * viewport->scale()) + x_root() + viewport->x(),
+               (int)lround(pos.y * viewport->scale()) + y_root() + viewport->y());
 #elif defined(__APPLE__)
   CGPoint new_pos;
   new_pos.x = pos.x + x_root() + viewport->x();
@@ -1535,9 +1536,35 @@ void DesktopWindow::remoteResize()
 }
 
 
+void DesktopWindow::updateScaling()
+{
+  repositionWidgets();
+  damage(FL_DAMAGE_ALL);
+}
+
 void DesktopWindow::repositionWidgets()
 {
   int new_x, new_y;
+
+  // Local change: client-side scaling (shrink only, keep aspect)
+  {
+    double s = 1.0;
+#if defined(WIN32)
+    if (scaleToFit && (viewport->fbWidth() > 0) &&
+        (viewport->fbHeight() > 0)) {
+      double sw = (double)w() / viewport->fbWidth();
+      double sh = (double)h() / viewport->fbHeight();
+      s = (sw < sh) ? sw : sh;
+      if (s > 1.0)
+        s = 1.0;
+    }
+#endif
+    if (s != viewport->scale()) {
+      viewport->setScale(s);
+      if (s != 1.0)
+        viewport->position(0, 0);
+    }
+  }
 
   // Viewport position
 

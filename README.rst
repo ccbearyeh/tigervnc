@@ -1,3 +1,10 @@
+.. note::
+
+   **Unofficial fork.** This branch adds client-side scaling (fit to window) to
+   the Windows viewer of TigerVNC 1.16.2. It is not affiliated with the TigerVNC
+   project, and the change was written with an AI coding assistant.
+   See `README-SCALING.md <README-SCALING.md>`_ before using it.
+
 About TigerVNC
 ==============
 

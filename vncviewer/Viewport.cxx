@@ -22,6 +22,7 @@
 #endif
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -81,7 +82,7 @@ static core::LogWriter vlog("Viewport");
 
 // Menu constants
 
-enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE,
+enum { ID_DISCONNECT, ID_FULLSCREEN, ID_MINIMIZE, ID_RESIZE, ID_SCALE,
        ID_CTRL, ID_ALT, ID_CTRLALTDEL,
        ID_REFRESH, ID_OPTIONS, ID_INFO, ID_ABOUT };
 
@@ -94,7 +95,7 @@ static const int FAKE_DEL_KEY_CODE = 0x10003;
 static const int FAKE_KEY_CODE = 0xffff;
 
 Viewport::Viewport(int w, int h, CConn* cc_)
-  : Fl_Widget(0, 0, w, h), cc(cc_), frameBuffer(nullptr),
+  : Fl_Widget(0, 0, w, h), cc(cc_), frameBuffer(nullptr), scaleFactor(1.0),
     lastPointerPos(0, 0), lastButtonMask(0),
     keyboard(nullptr), shortcutBypass(false), shortcutActive(false),
     firstLEDState(true), pendingClientClipboard(false),
@@ -188,6 +189,18 @@ void Viewport::updateWindow()
   core::Rect r;
 
   r = frameBuffer->getDamage();
+  if (scaleFactor != 1.0) {
+    // Local change: framebuffer damage -> scaled window area
+    int x0, y0, x1, y1;
+    if (r.is_empty())
+      return;
+    x0 = (int)floor(r.tl.x * scaleFactor) - 1;
+    y0 = (int)floor(r.tl.y * scaleFactor) - 1;
+    x1 = (int)ceil(r.br.x * scaleFactor) + 1;
+    y1 = (int)ceil(r.br.y * scaleFactor) + 1;
+    damage(FL_DAMAGE_USER1, x0 + x(), y0 + y(), x1 - x0, y1 - y0);
+    return;
+  }
   damage(FL_DAMAGE_USER1, r.tl.x + x(), r.tl.y + y(), r.width(), r.height());
 }
 
@@ -392,7 +405,108 @@ void Viewport::draw(Surface* dst)
   if ((W == 0) || (H == 0))
     return;
 
+#if defined(WIN32)
+  if (scaleFactor != 1.0) {
+    int sx, sy, sw, sh, dx, dy, dw, dh;
+    if (fbRect(X, Y, W, H, sx, sy, sw, sh, dx, dy, dw, dh))
+      frameBuffer->drawScaled(dst, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+#endif
+
   frameBuffer->draw(dst, X - x(), Y - y(), X, Y, W, H);
+}
+
+
+// Local change: client-side scaling helpers
+
+int Viewport::fbWidth() const
+{
+  return frameBuffer->width();
+}
+
+int Viewport::fbHeight() const
+{
+  return frameBuffer->height();
+}
+
+// Window position -> framebuffer position (clamped)
+core::Point Viewport::toFramebuffer(int wx, int wy) const
+{
+  int fx, fy;
+
+  if (scaleFactor == 1.0)
+    return {wx - x(), wy - y()};
+
+  fx = (int)floor((wx - x()) / scaleFactor);
+  fy = (int)floor((wy - y()) / scaleFactor);
+  if (fx < 0) fx = 0;
+  if (fy < 0) fy = 0;
+  if (fx >= frameBuffer->width()) fx = frameBuffer->width() - 1;
+  if (fy >= frameBuffer->height()) fy = frameBuffer->height() - 1;
+  return {fx, fy};
+}
+
+// Window area to redraw -> framebuffer source rect and the matching
+// window rect. Both edges use the same global rounding so adjacent
+// updates line up.
+bool Viewport::fbRect(int X, int Y, int W, int H, int& sx, int& sy,
+                      int& sw, int& sh, int& dx, int& dy, int& dw,
+                      int& dh) const
+{
+  int x0, y0, x1, y1;
+
+  x0 = (int)floor((X - x()) / scaleFactor) - 1;
+  y0 = (int)floor((Y - y()) / scaleFactor) - 1;
+  x1 = (int)ceil((X + W - x()) / scaleFactor) + 1;
+  y1 = (int)ceil((Y + H - y()) / scaleFactor) + 1;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > frameBuffer->width()) x1 = frameBuffer->width();
+  if (y1 > frameBuffer->height()) y1 = frameBuffer->height();
+  if ((x1 <= x0) || (y1 <= y0))
+    return false;
+
+  sx = x0; sy = y0; sw = x1 - x0; sh = y1 - y0;
+  dx = x() + (int)lround(x0 * scaleFactor);
+  dy = y() + (int)lround(y0 * scaleFactor);
+  dw = x() + (int)lround(x1 * scaleFactor) - dx;
+  dh = y() + (int)lround(y1 * scaleFactor) - dy;
+  return (dw > 0) && (dh > 0);
+}
+
+void Viewport::setScale(double s)
+{
+#if !defined(WIN32)
+  s = 1.0;
+#endif
+  if (s <= 0.0 || s > 1.0)
+    s = 1.0;
+  if (s == scaleFactor)
+    return;
+
+  vlog.debug("Scaling framebuffer %dx%d by %.3f",
+             frameBuffer->width(), frameBuffer->height(), s);
+  scaleFactor = s;
+  Fl_Widget::resize(x(), y(), (int)lround(frameBuffer->width() * s),
+                    (int)lround(frameBuffer->height() * s));
+  if (window())
+    window()->damage(FL_DAMAGE_ALL);
+}
+
+void Viewport::resizeFramebuffer(int w, int h)
+{
+  if ((w != frameBuffer->width()) || (h != frameBuffer->height())) {
+    vlog.debug("Resizing framebuffer from %dx%d to %dx%d",
+               frameBuffer->width(), frameBuffer->height(), w, h);
+
+    frameBuffer = new PlatformPixelBuffer(w, h);
+    assert(frameBuffer);
+    cc->setFramebuffer(frameBuffer);
+  }
+
+  Fl_Widget::resize(x(), y(), (int)lround(w * scaleFactor),
+                    (int)lround(h * scaleFactor));
 }
 
 
@@ -405,19 +519,24 @@ void Viewport::draw()
   if ((W == 0) || (H == 0))
     return;
 
+#if defined(WIN32)
+  if (scaleFactor != 1.0) {
+    // Only reached without an offscreen surface; Win32 always has one
+    return;
+  }
+#endif
+
   frameBuffer->draw(X - x(), Y - y(), X, Y, W, H);
 }
 
 
 void Viewport::resize(int x, int y, int w, int h)
 {
-  if ((w != frameBuffer->width()) || (h != frameBuffer->height())) {
-    vlog.debug("Resizing framebuffer from %dx%d to %dx%d",
-               frameBuffer->width(), frameBuffer->height(), w, h);
-
-    frameBuffer = new PlatformPixelBuffer(w, h);
-    assert(frameBuffer);
-    cc->setFramebuffer(frameBuffer);
+  // Local change: the widget size is the (possibly scaled)
+  // display size; the framebuffer only changes in resizeFramebuffer()
+  if ((scaleFactor == 1.0) &&
+      ((w != frameBuffer->width()) || (h != frameBuffer->height()))) {
+    resizeFramebuffer(w, h);
   }
 
   Fl_Widget::resize(x, y, w, h);
@@ -465,7 +584,7 @@ int Viewport::handle(int event)
   case FL_LEAVE:
     window()->cursor(FL_CURSOR_DEFAULT);
     // We want a last move event to help trigger edge stuff
-    handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()}, 0);
+    handlePointerEvent(toFramebuffer(Fl::event_x(), Fl::event_y()), 0);
     return 1;
 
   case FL_PUSH:
@@ -508,11 +627,11 @@ int Viewport::handle(int event)
 
       // A quick press of the wheel "button", followed by a immediate
       // release below
-      handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()},
+      handlePointerEvent(toFramebuffer(Fl::event_x(), Fl::event_y()),
                          buttonMask | wheelMask);
     } 
 
-    handlePointerEvent({Fl::event_x() - x(), Fl::event_y() - y()}, buttonMask);
+    handlePointerEvent(toFramebuffer(Fl::event_x(), Fl::event_y()), buttonMask);
     return 1;
 
   case FL_FOCUS:
@@ -924,6 +1043,12 @@ void Viewport::initContextMenu()
   fltk_menu_add(contextMenu, p_("ContextMenu|", "Resize &window to session"),
                 0, nullptr, (void*)ID_RESIZE,
                 (window()->fullscreen_active()?FL_MENU_INACTIVE:0) |
+#if defined(WIN32)
+                0);
+  fltk_menu_add(contextMenu, "&Scale to window",
+                0, nullptr, (void*)ID_SCALE,
+                FL_MENU_TOGGLE | (scaleToFit?FL_MENU_VALUE:0) |
+#endif
                 FL_MENU_DIVIDER);
 
   fltk_menu_add(contextMenu, p_("ContextMenu|", "&Ctrl"),
@@ -1002,6 +1127,10 @@ void Viewport::popupContextMenu()
     if (window()->fullscreen_active())
       break;
     window()->size(w(), h());
+    break;
+  case ID_SCALE:
+    scaleToFit.setParam(!scaleToFit);
+    ((DesktopWindow*)window())->updateScaling();
     break;
   case ID_CTRL:
     if (m->value())

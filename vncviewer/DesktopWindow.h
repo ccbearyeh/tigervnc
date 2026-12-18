@@ -109,6 +109,12 @@ private:
 
   void repositionWidgets();
 
+public:
+  // Local change: re-evaluate client-side scaling
+  void updateScaling();
+
+private:
+
   static void handleClose(Fl_Widget *wnd, void *data);
 
   static void handleOptions(void *data);
